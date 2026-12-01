@@ -4,20 +4,19 @@
 //! salmon-map) compiled to PTX ahead of time, where salmon's CUDA backend
 //! compiles the C body with NVRTC at run time.
 //!
-//! NOT BUILT YET: this crate was written from cuda-oxide's book, without the
-//! backend at hand. Nothing in salmon loads its PTX. Two guesses to check
-//! first: that a library with a bare `#[kernel]` emits PTX (cuda-oxide's
-//! library examples wrap theirs in `#[cuda_module]`, which needs the host
-//! crates and so `cuda.h`), and the `inspect` line below.
+//! Nothing in salmon loads its PTX. It is built only by the `kmer-oxide PTX`
+//! workflow (`.github/workflows/kmer-oxide.yml`), whose log shows whether the
+//! one guess here holds: that a library with a bare `#[kernel]` emits PTX
+//! (cuda-oxide's examples are binaries that wrap theirs in `#[cuda_module]`,
+//! which needs the host crates and so `cuda.h`).
 //!
-//! Build, on Linux or Windows; the PTX comes from the toolchain's `llc`, so
-//! it should not need the CUDA toolkit or a GPU:
+//! Build, on Linux or Windows, as the workflow does; the backend writes
+//! `salmon_kmer_oxide.ptx` in this directory:
 //!
 //! ```text
-//! cargo +1.99.1 install --git https://github.com/NVIDIA/cuda-rust \
+//! cargo install --locked --git https://github.com/NVIDIA/cuda-rust \
 //!     --rev 928b8b180326eee4b1d39a43ebed3f77ab57be0a cargo-oxide
-//! cargo oxide doctor
-//! cargo oxide inspect --arch sm_80 > kmer_hits.ptx
+//! cargo oxide build --arch sm_80
 //! ```
 //!
 //! Before any host code loads that PTX, read its `.entry` line:

@@ -1,1 +1,4 @@
 /target
+# written by the cuda-oxide backend
+*.ptx
+*.ll

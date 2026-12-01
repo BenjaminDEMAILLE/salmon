@@ -1,0 +1,48 @@
+name: kmer-oxide PTX
+
+# Experiment: compile the k-mer kernel's Rust port to PTX with cuda-oxide and
+# show the entry a CUDA host would have to load. Nothing in salmon uses the
+# PTX. See crates/salmon-infer/kmer-oxide/src/lib.rs.
+#
+# Only this branch, which exists on the fork alone, so it never runs upstream.
+on:
+  push:
+    branches:
+      - claude/cuda-oxide-kmer
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ptx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: crates/salmon-infer/kmer-oxide
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain pinned by rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install cargo-oxide at the rev of Cargo.toml
+        run: |
+          rev=$(grep -o 'rev = "[0-9a-f]*"' Cargo.toml | cut -d'"' -f2)
+          cargo install --locked --git https://github.com/NVIDIA/cuda-rust --rev "$rev" cargo-oxide
+      - name: Environment (for the log; this runner has no CUDA toolkit or GPU)
+        run: cargo oxide doctor || true
+      - name: Build the PTX
+        run: cargo oxide build --arch sm_80
+      - name: Entry, parameters and target
+        # A build that finds no kernel succeeds without writing a PTX.
+        run: |
+          set -- *.ptx
+          [ $# -eq 1 ] && [ -s "$1" ] || { echo "expected one PTX, found: $*"; exit 1; }
+          grep -E '^\.(version|target|address_size)' "$1"
+          sed -n '/\.entry/,/^{/p' "$1"
+          grep -q '\.entry.*kmer_hits' "$1"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kmer-hits-ptx
+          path: crates/salmon-infer/kmer-oxide/*.ptx
+          if-no-files-found: error
