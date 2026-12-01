@@ -4,11 +4,11 @@
 //! salmon-map) compiled to PTX ahead of time, where salmon's CUDA backend
 //! compiles the C body with NVRTC at run time.
 //!
-//! Nothing in salmon loads its PTX. It is built only by the `kmer-oxide PTX`
-//! workflow (`.github/workflows/kmer-oxide.yml`), whose log shows whether the
-//! one guess here holds: that a library with a bare `#[kernel]` emits PTX
-//! (cuda-oxide's examples are binaries that wrap theirs in `#[cuda_module]`,
-//! which needs the host crates and so `cuda.h`).
+//! Nothing in salmon loads its PTX, and it has never run on a GPU. It is
+//! built only by the `kmer-oxide PTX` workflow
+//! (`.github/workflows/kmer-oxide.yml`), on a runner with no CUDA toolkit: a
+//! library with a bare `#[kernel]` is enough (cuda-oxide's examples wrap
+//! theirs in `#[cuda_module]`, which needs the host crates and so `cuda.h`).
 //!
 //! Build, on Linux or Windows, as the workflow does; the backend writes
 //! `salmon_kmer_oxide.ptx` in this directory:
@@ -19,11 +19,12 @@
 //! cargo oxide build --arch sm_80
 //! ```
 //!
-//! Before any host code loads that PTX, read its `.entry` line:
-//! - `#[kernel]` renames the entry `cuda_oxide_kernel_<hash>_kmer_hits`;
-//! - the host (`gpu/cuda.rs`, `KmerDevice::hits`) passes nine device
-//!   pointers then a `u32`, so the entry must take nine `.u64` then one `.u32`;
-//! - `.target` must not be above the `compute_80` floor of the NVRTC build.
+//! What the host (`gpu/cuda.rs`, `KmerDevice::hits`) needs of that PTX, and
+//! the workflow checks:
+//! - the entry is named `kmer_hits`, as the C one;
+//! - it takes nine `.u64` pointers then one `.u32`, as the host passes them;
+//! - `.target` is `sm_80`, the `compute_80` floor of the NVRTC build;
+//! - no `.extern`, which the driver could not resolve at load.
 
 use cuda_device::{kernel, thread};
 
