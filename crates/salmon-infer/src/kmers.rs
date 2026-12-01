@@ -453,7 +453,6 @@ impl KmerTable {
     /// `aux = bstart ‖ offs ‖ keep`, `words = seq ‖ soff`. `prm`: k, table
     /// capacity, unitigs, hits per read, option B, m, magic (low, high),
     /// where `offs`, `keep` and `soff` start, and `Permissive` skipping.
-    #[cfg_attr(not(gpu), allow(dead_code))]
     fn device(
         &self,
         permissive: bool,
@@ -502,6 +501,47 @@ impl KmerTable {
         ];
         // `vals` is unused here; one word, as CUDA refuses an empty upload
         (&s.table, &[0], Cow::Owned(aux), Cow::Owned(words), prm)
+    }
+
+    /// [`KmerGpu::hits`] computed on the CPU by the kernel's Rust port
+    /// (`kmer_kernel.rs`, which cuda-oxide compiles for CUDA), so the tests
+    /// can compare the port with [`KmerTable::hits`] without a device.
+    #[doc(hidden)]
+    pub fn kernel_port_hits(
+        &self,
+        permissive: bool,
+        seq: &[u8],
+        off: &[u32],
+        hits: &mut Vec<Hit>,
+        counts: &mut Vec<u32>,
+    ) {
+        let n = off.len().saturating_sub(1);
+        hits.clear();
+        hits.resize(n * HITS_CAP, [0; 3]);
+        counts.clear();
+        counts.resize(n, 0);
+        let (keys, vals, aux, words, prm) = self.device(permissive);
+        let (out, counts) = (hits.as_flattened_mut().as_mut_ptr(), counts.as_mut_ptr());
+        for i in 0..n as u32 {
+            // SAFETY: the buffers `device` lays out for the kernel, reads
+            // `off[i]..off[i + 1]` within `seq`, and `hits` and `counts`
+            // sized above for `n` reads.
+            #[allow(unsafe_code)]
+            unsafe {
+                crate::kmer_kernel::map_mate(
+                    i,
+                    seq.as_ptr(),
+                    off.as_ptr(),
+                    keys.as_ptr(),
+                    vals.as_ptr(),
+                    aux.as_ptr(),
+                    words.as_ptr(),
+                    prm.as_ptr(),
+                    out,
+                    counts,
+                );
+            }
+        }
     }
 
     /// The raw hits of `read`, appended to `out`, as piscem's `Permissive`
@@ -1422,16 +1462,10 @@ mod tests {
         assert!(KmerTable::build(33, kstart, |_| true, |u, _| u as u64).is_none());
     }
 
-    /// The GPU kernel equals [`KmerTable::hits`] on random reads with errors,
-    /// Ns and lowercase (skips without a device).
-    #[cfg(gpu)]
-    #[test]
-    fn gpu_hits_match_the_cpu_reference() {
+    /// A table of random unitigs and 10k reads from them, with errors, Ns,
+    /// lowercase and jumps to another unitig, packed as the kernel takes them.
+    fn noisy_reads() -> (KmerTable, Vec<u8>, Vec<u32>) {
         use rand::{RngExt, SeedableRng};
-        if !KmerGpu::available() {
-            eprintln!("no GPU device; skipping");
-            return;
-        }
         let mut rng = rand_pcg::Pcg64Mcg::seed_from_u64(11);
         let bases = b"ACGT";
         let unitigs: Vec<Vec<u8>> = (0..300)
@@ -1443,7 +1477,7 @@ mod tests {
             .collect();
         let refs: Vec<&[u8]> = unitigs.iter().map(|u| u.as_slice()).collect();
         let t = table(&refs, 31);
-        let (mut seq, mut off, mut reads) = (Vec::new(), vec![0u32], Vec::new());
+        let (mut seq, mut off) = (Vec::new(), vec![0u32]);
         for i in 0..10_000 {
             let u = &unitigs[rng.random_range(0..unitigs.len())];
             let a = rng.random_range(0..u.len());
@@ -1467,30 +1501,66 @@ mod tests {
             }
             seq.extend_from_slice(&r);
             off.push(seq.len() as u32);
-            reads.push(r);
         }
+        (t, seq, off)
+    }
+
+    /// The kernel's output `(h, c)` for the reads equals [`KmerTable::hits`].
+    fn assert_like_reference(
+        t: &KmerTable,
+        perm: bool,
+        seq: &[u8],
+        off: &[u32],
+        h: &[Hit],
+        c: &[u32],
+    ) {
+        let mut on_cpu = 0;
+        for i in 0..off.len() - 1 {
+            let mut w = Vec::new();
+            t.hits(&seq[off[i] as usize..off[i + 1] as usize], perm, &mut w);
+            // past `HITS_CAP` or in a heavy bucket: the CPU maps it
+            if c[i] as usize > HITS_CAP && w.len() <= HITS_CAP {
+                on_cpu += 1;
+                continue;
+            }
+            assert_eq!(c[i] as usize, w.len(), "permissive {perm} read {i} count");
+            let n = w.len().min(HITS_CAP);
+            assert_eq!(
+                &h[i * HITS_CAP..i * HITS_CAP + n],
+                &w[..n],
+                "permissive {perm} read {i}"
+            );
+        }
+        assert!(on_cpu * 20 < off.len(), "{on_cpu} reads sent to the CPU");
+    }
+
+    /// The kernel's Rust port (the cuda-oxide source), run on the CPU, equals
+    /// [`KmerTable::hits`]; `sketch_hits_parity` does the same on sshash.
+    #[test]
+    fn kernel_port_matches_the_cpu_reference() {
+        let (t, seq, off) = noisy_reads();
+        for perm in [false, true] {
+            let (mut h, mut c) = (Vec::new(), Vec::new());
+            t.kernel_port_hits(perm, &seq, &off, &mut h, &mut c);
+            assert_like_reference(&t, perm, &seq, &off, &h, &c);
+        }
+    }
+
+    /// The GPU kernel equals [`KmerTable::hits`] on the same reads (skips
+    /// without a device).
+    #[cfg(gpu)]
+    #[test]
+    fn gpu_hits_match_the_cpu_reference() {
+        if !KmerGpu::available() {
+            eprintln!("no GPU device; skipping");
+            return;
+        }
+        let (t, seq, off) = noisy_reads();
         for perm in [false, true] {
             let gpu = KmerGpu::new(&t, perm).unwrap();
             let (mut h, mut c) = (Vec::new(), Vec::new());
             gpu.hits(&seq, &off, &mut h, &mut c).unwrap();
-            let mut on_cpu = 0;
-            for (i, r) in reads.iter().enumerate() {
-                let mut w = Vec::new();
-                t.hits(r, perm, &mut w);
-                // past `HITS_CAP` or in a heavy bucket: the CPU maps it
-                if c[i] as usize > HITS_CAP && w.len() <= HITS_CAP {
-                    on_cpu += 1;
-                    continue;
-                }
-                assert_eq!(c[i] as usize, w.len(), "permissive {perm} read {i} count");
-                let n = w.len().min(HITS_CAP);
-                assert_eq!(
-                    &h[i * HITS_CAP..i * HITS_CAP + n],
-                    &w[..n],
-                    "permissive {perm} read {i}"
-                );
-            }
-            assert!(on_cpu * 20 < reads.len(), "{on_cpu} reads sent to the CPU");
+            assert_like_reference(&t, perm, &seq, &off, &h, &c);
         }
     }
 }

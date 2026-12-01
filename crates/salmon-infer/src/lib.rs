@@ -37,6 +37,7 @@ mod components;
 mod daarem;
 #[cfg(any(gpu, test))]
 mod gpu;
+mod kmer_kernel;
 pub mod kmers;
 mod packed;
 pub mod uncertainty;

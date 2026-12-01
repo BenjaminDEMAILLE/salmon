@@ -252,6 +252,30 @@ fn hits_path_maps_like_piscem_strict() {
         off.len() - 1
     );
 
+    // the kernel's Rust port (the cuda-oxide source), run on the CPU, matches
+    // the reference on both lookups and in both modes; no read may bail out
+    for (name, t) in [("table", &table), ("sshash", &sshash)] {
+        for perm in [false, true] {
+            let (mut h, mut c) = (Vec::new(), Vec::new());
+            t.kernel_port_hits(perm, &seq, &off, &mut h, &mut c);
+            for i in 0..off.len() - 1 {
+                h1.clear();
+                t.hits(&seq[off[i] as usize..off[i + 1] as usize], perm, &mut h1);
+                assert_eq!(
+                    c[i] as usize,
+                    h1.len(),
+                    "{name} port permissive {perm} read {i} count"
+                );
+                let n = h1.len().min(HITS_CAP);
+                assert_eq!(
+                    &h[i * HITS_CAP..i * HITS_CAP + n],
+                    &h1[..n],
+                    "{name} port permissive {perm} read {i}"
+                );
+            }
+        }
+    }
+
     // with a device, the kernel matches the CPU reference in both modes
     if !KmerGpu::available() {
         eprintln!("no GPU device; skipping the kernel check");

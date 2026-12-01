@@ -1,0 +1,4 @@
+# The toolchain cuda-oxide pins at the `rev` in Cargo.toml.
+[toolchain]
+channel = "1.99.1"
+components = ["rust-src", "rustc-dev", "llvm-tools"]

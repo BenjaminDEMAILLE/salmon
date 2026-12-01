@@ -1,0 +1,15 @@
+# Not a member of the salmon workspace: cuda-oxide is a rustc backend pinned
+# to its own toolchain (rust-toolchain.toml) and builds through `cargo oxide`.
+# See src/lib.rs.
+[package]
+name = "salmon-kmer-oxide"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# cuda-oxide is not on crates.io (the `cuda-oxide` crate there is unrelated).
+# `cuda-device` alone has no host dependency, so this builds without cuda.h.
+cuda-device = { git = "https://github.com/NVIDIA/cuda-rust", rev = "928b8b180326eee4b1d39a43ebed3f77ab57be0a" }
