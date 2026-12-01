@@ -399,7 +399,8 @@ impl Device {
 }
 
 /// The k-mer table on the device (`kmers.rs`), with its lookup kernel in CUDA
-/// C++ compiled by NVRTC (cuTile's tile kernels have no per-thread loops).
+/// C++ compiled by NVRTC (cuTile's tile kernels have no per-thread loops), or
+/// read as PTX from the file `SALMON_KMER_PTX` names.
 pub(crate) struct KmerDevice {
     ctx: std::sync::Arc<cuda_core::Context>,
     f: cuda_core::Function,
@@ -421,16 +422,27 @@ impl KmerDevice {
         if keys.is_empty() {
             return Err("this backend takes the minimizer table built on the CPU".into());
         }
-        let nvrtc = super::dl::open(&[
-            "libnvrtc.so",
-            "libnvrtc.so.13",
-            "libnvrtc.so.12",
-            "/usr/local/cuda/lib64/libnvrtc.so",
-        ])?;
-        // PTX for the lowest architecture cuTile supports; the driver JITs it up.
-        let arch = [c"--gpu-architecture=compute_80"];
-        let ptx = super::dl::rtc_compile(&nvrtc, "nvrtc", "PTX", &super::dl::kmer_src(), &arch)?;
-        let ptx = String::from_utf8_lossy(&ptx);
+        // shortcut: env switch while the kernel's Rust port, built to PTX by
+        // cuda-oxide (`kmer-oxide/`), is compared with this one; embed that
+        // PTX if it wins. A path that cannot be read is an error, so a run
+        // never tests the other kernel unknowingly.
+        let ptx: String = match std::env::var_os("SALMON_KMER_PTX") {
+            Some(path) => std::fs::read_to_string(&path)
+                .map_err(|e| format!("SALMON_KMER_PTX={}: {e}", path.display()))?,
+            None => {
+                let nvrtc = super::dl::open(&[
+                    "libnvrtc.so",
+                    "libnvrtc.so.13",
+                    "libnvrtc.so.12",
+                    "/usr/local/cuda/lib64/libnvrtc.so",
+                ])?;
+                // PTX for the lowest architecture cuTile supports; the driver JITs it up.
+                let arch = [c"--gpu-architecture=compute_80"];
+                let ptx =
+                    super::dl::rtc_compile(&nvrtc, "nvrtc", "PTX", &super::dl::kmer_src(), &arch)?;
+                String::from_utf8_lossy(&ptx).into_owned()
+            }
+        };
         let ctx = cuda_core::Context::new(0).map_err(err)?;
         let module = ctx
             .load_module_from_ptx_src(ptx.trim_end_matches('\0'))

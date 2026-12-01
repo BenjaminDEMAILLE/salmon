@@ -1,8 +1,8 @@
 name: kmer-oxide PTX
 
 # Experiment: compile the k-mer kernel's Rust port to PTX with cuda-oxide and
-# show the entry a CUDA host would have to load. Nothing in salmon uses the
-# PTX. See crates/salmon-infer/kmer-oxide/src/lib.rs.
+# check its entry against the CUDA host's launch. salmon loads the PTX only
+# when SALMON_KMER_PTX names it. See crates/salmon-infer/kmer-oxide/src/lib.rs.
 #
 # Only this branch, which exists on the fork alone, so it never runs upstream.
 on:

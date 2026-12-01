@@ -4,8 +4,9 @@
 //! salmon-map) compiled to PTX ahead of time, where salmon's CUDA backend
 //! compiles the C body with NVRTC at run time.
 //!
-//! Nothing in salmon loads its PTX, and it has never run on a GPU. It is
-//! built only by the `kmer-oxide PTX` workflow
+//! NEVER RUN ON A GPU YET. salmon's CUDA backend loads this PTX in place of
+//! the NVRTC build only when `SALMON_KMER_PTX` names the file. It is built
+//! only by the `kmer-oxide PTX` workflow
 //! (`.github/workflows/kmer-oxide.yml`), on a runner with no CUDA toolkit: a
 //! library with a bare `#[kernel]` is enough (cuda-oxide's examples wrap
 //! theirs in `#[cuda_module]`, which needs the host crates and so `cuda.h`).
